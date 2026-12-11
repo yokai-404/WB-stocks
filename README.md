@@ -1,58 +1,155 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# Синхронизация остатков Wildberries FBS
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+Сервис раз в минуту читает `stocks.csv` складской программы и передаёт остатки на Wildberries
+через API продавца. Есть страница состояния: когда был последний проход, сколько товаров обновлено,
+что не прошло и почему. PHP 8.4, Laravel 13, SQLite. Node и npm не нужны.
 
-## About Laravel
+## Как запустить
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+Нужны PHP 8.4 (расширения curl, pdo_sqlite, mbstring) и Composer.
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
-
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
-
-## Learning Laravel
-
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework.
-
-In addition, [Laracasts](https://laracasts.com) contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
-
-You can also watch bite-sized lessons with real-world projects on [Laravel Learn](https://laravel.com/learn), where you will be guided through building a Laravel application from scratch while learning PHP fundamentals.
-
-## Agentic Development
-
-Laravel's predictable structure and conventions make it ideal for AI coding agents like Claude Code, Cursor, and GitHub Copilot. Install [Laravel Boost](https://laravel.com/docs/ai) to supercharge your AI workflow:
-
-```bash
-composer require laravel/boost --dev
-
-php artisan boost:install
+```
+composer install
+copy .env.example .env        # Linux/macOS: cp .env.example .env
+# в .env заполнить WB_TOKEN (адреса учебного WB уже указаны)
+# положить выгрузку в storage/exchange/stocks.csv (или указать WB_STOCKS_CSV)
+php artisan wb:start
 ```
 
-Boost provides your agent 15+ tools and skills that help agents build Laravel applications while following best practices.
+`wb:start` делает всё сама: создаёт файл базы, выполняет миграции с `--force`, при необходимости
+создаёт ключ приложения, запускает страницу состояния на http://127.0.0.1:8000 и каждую минуту
+делает проход. Остановка: Ctrl+C.
 
-## Contributing
+Один проход без страницы и без цикла (для «Проверки»): `php artisan wb:start --once`
+(или `php artisan wb:sync`).
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+Если код или `.env` изменились, сервис нужно перезапустить: запущенный процесс их не подхватывает.
 
-## Code of Conduct
+### Остановится ли сервис при первом запуске и ждёт ли подтверждения
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+Нет, никаких вопросов и подтверждений сервис не задаёт (миграции идут с `--force`, ключ создаётся сам).
+Он может только завершиться с понятным сообщением, если:
 
-## Security Vulnerabilities
+- не задан `WB_TOKEN`: заполните его в `.env`;
+- у продавца несколько складов и «Основной склад» не найден по названию: задайте `WB_WAREHOUSE_ID`
+  (или `WB_WAREHOUSE_NAME`); в сообщении будут перечислены доступные склады;
+- файл выгрузки не найден или старше часа: это не ожидание подтверждения, а красная ошибка на странице
+  и в консоли «нужен человек» (см. ниже).
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
+### Дата изменения файла
 
-## License
+Свежесть файла определяется по времени его изменения. Если файл скопирован или скачан и получил
+старую дату, сервис сочтёт его устаревшим и ничего не отправит. Обновите дату
+(`(Get-Item storage\exchange\stocks.csv).LastWriteTime = Get-Date`, на Linux `touch`) или увеличьте
+`WB_STALE_AFTER_MINUTES`.
 
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+## Настройки (`.env`)
+
+| Переменная | Назначение | По умолчанию |
+|---|---|---|
+| `WB_TOKEN` | токен продавца | — |
+| `WB_CONTENT_URL`, `WB_MARKETPLACE_URL`, `WB_COMMON_URL` | адреса API | учебный WB |
+| `WB_WAREHOUSE_ID` / `WB_WAREHOUSE_NAME` | склад: явный id или название, если складов несколько | «Основной склад» |
+| `WB_STOCKS_CSV` | путь к выгрузке | `storage/exchange/stocks.csv` |
+| `WB_STALE_AFTER_MINUTES` | через сколько файл считается устаревшим | 60 |
+| `WB_STALE_ACTION` | `skip`: ничего не менять и позвать человека; `one`: всем остаток 1 | `skip` |
+| `WB_CSV_CONFLICT` | один баркод дважды с разными остатками: `skip`/`sum`/`min`/`max`/`last` | `skip` |
+| `WB_CHRT_MERGE` | несколько баркодов у одного размера WB: `sum`/`min`/`max`/`last`/`skip` | `sum` |
+| `WB_CSV_FRACTIONAL`, `WB_CSV_INVALID`, `WB_CSV_NEGATIVE` | дробные, нечисловые, отрицательные остатки | `zero` |
+| `WB_UNMATCHED_EXPECTED_MAX` | сколько баркодов без карточки WB считается нормой | 20 |
+
+## Что сделано
+
+- Раз в минуту читается `stocks.csv`: заголовок `баркод;остаток`, разделитель `;`, UTF-8
+  (также BOM и Windows-1251).
+- WB принимает остатки по `chrtId`, а не по баркоду. Соответствие баркод → chrtId берётся из
+  Content API (`/content/v2/get/cards/list`) и кэшируется в базе (обновляется раз в час или при
+  появлении неизвестных баркодов, не чаще раза в 5 минут; кэш привязан к адресу и токену).
+- Остатки уходят на «Основной склад» пачками до 1000 записей (`PUT /api/v3/stocks/{warehouseId}`),
+  около трёх запросов на проход.
+- Повторяются только временные ошибки (сеть, 429, 5xx) с нарастающей паузой.
+  Ошибки токена и склада (401/403/404) останавливают проход. Ошибки данных (4xx) делят пачку пополам,
+  чтобы найти отклонённый товар (потолок 25 запросов за проход).
+- Лог WB в `storage/logs/wb-ГГГГ-ММ-ДД.log`: каждый запрос с заголовками и каждый ответ целиком.
+  Токен маскируется (`***`). Файлы лога растут быстро (тела запросов на ~3000 товаров),
+  хранятся 14 дней (`WB_LOG_DAYS`).
+- Страница состояния: итог последнего прохода, число обновлённых, не прошедших и пропущенных товаров,
+  причины с подробностями (строка файла, баркод, chrtId), история проходов. Обновляется сама.
+- Блокировка от одновременных проходов; история проходов хранится 7 дней.
+- Диагностика без записи в WB: `php artisan wb:check` (склады, карточки, сопоставление файла с карточками,
+  текущие остатки) и `php artisan wb:find <баркод>` (поиск баркода среди карточек и в корзине карточек).
+- Тесты: `php artisan test` (разбор CSV, маскирование токена, страница состояния).
+
+## Решения по спорным случаям
+
+Источник решения: ответы владельца магазина в чате («В») или моё допущение («Я»).
+
+| Ситуация | Что делает сервис | Источник |
+|---|---|---|
+| Файл старый или его нет | ничего не меняет на WB, проход `failed`, красная плашка «Нужен человек» | В |
+| Остаток 0 | отправляется 0 | В |
+| Остаток «12,5», «н/д», пусто, -1, -3 | ставится 0 и показывается на странице | В: «ошибка учёта, товара, скорее всего, нет»; ответ неоднозначен, трактовка Я |
+| Один баркод дважды с одинаковым остатком | объединяется в одну запись | Я |
+| Один баркод дважды с разными остатками | строка пропускается и показывается; на WB остаётся прежний остаток. На конкретный случай (`2012406876569`: 201 и 161) владелец ответил «не знаю, какая строка верная, пропусти и покажи»; позже на общий вопрос про «дубли баркода» ответил «складывай». Толкование неоднозначно, оставлено более раннее и конкретное решение; режим «складывать» включается `WB_CSV_CONFLICT=sum` | В (противоречиво) |
+| Несколько баркодов у одного размера WB | остатки складываются | В |
+| Баркод из файла без карточки WB | пропускается и показывается списком | В |
+| Товар кабинета, которого нет в файле | не трогается | В |
+| Размер, у которого один из баркодов отклонён из-за ошибки в данных | размер не отправляется (иначе ушла бы неполная сумма) | Я |
+| Файл пуст или без пригодных строк | ничего не отправляется (пустой файл не обнуляет остатки) | Я |
+| Складов несколько | «Основной склад» по названию; второй склад не трогается | В |
+
+## Что не сделано и почему
+
+- **«Мгновенно, секунда в секунду».** Невозможно: файл читается раз в минуту, WB отвечает с задержкой.
+  Задержка до минуты плюс время ответа WB считается допустимой (подтверждения владельца нет).
+- **20 потоков.** Не реализованы: на ~3000 товаров нужно около трёх запросов, параллелизм бесполезен и рискует
+  упереться в лимиты WB. Отправка последовательная.
+- **«Остаток 1» при старом файле.** По ТЗ так, но владелец это отменил: товар с реальным нулём продавался бы.
+  Режим оставлен как опция (`WB_STALE_ACTION=one`), по умолчанию выключен.
+- **«Повторять весь файл до успеха».** Заменено: временные ошибки повторяются ограниченное число раз, а полный файл
+  всё равно уходит заново в следующем проходе через минуту. Бесконечный цикл при постоянной ошибке (неверный токен,
+  несуществующий товар) никогда бы не завершился и упёрся в лимиты WB.
+- **«Позвать человека».** Реализовано только как красная плашка на странице, запись `error` в лог и ненулевой
+  код возврата `wb:sync`. Уведомлений в Telegram или на почту нет: канал не указан.
+- Отправка только изменённых остатков и проверка остатков после записи не сделаны (метод чтения есть
+  в клиенте, но не используется).
+
+## Что проверено
+
+- Реальные проходы на учебном WB: остатки обновляются, ошибок нет (например, 2889 товаров за проход,
+  размер с двумя баркодами 139 + 202 дал на WB 341).
+- Сценарий «файл устарел» на реальном простое файла: проход завершился ошибкой «Нужен человек»,
+  к отправке 0 товаров.
+- Сервис работал по расписанию в течение дня; в проверке выше последний проход имел номер #644.
+- Страница состояния показывает итог, причины и историю; на ней видны пропущенные и сложенные позиции.
+- Автотесты проходят.
+
+## Что не проверено и риски
+
+- **Расхождение по баркодам.** Владелец ожидал «около двадцати» баркодов без карточки WB, в файле их 115
+  (на них числится 12 627 шт.). Три из них проверены поиском Content API: нет ни среди карточек, ни в корзине
+  (контрольный баркод из кабинета поиск находит). Вопрос задан дважды, ответа по существу не получено.
+  Сервис такие баркоды пропускает и показывает ошибку «ожидалось не больше 20».
+- Лимиты запросов WB в официальной документации не сверены. В ответе на запрос списка складов приходит
+  заголовок `X-Ratelimit-Remaining: 0`, его смысл не выяснен. Нагрузка небольшая (около трёх запросов остатков
+  в минуту, склады кэшируются на час).
+- Ответы WB на ошибки (400/409/429/5xx) в учебном WB не воспроизводились: ветки повторов и деления пачки
+  написаны по документации, не проверены в бою и не покрыты автотестами. Клиент и сервис синхронизации тестами
+  не покрыты, проверены реальными проходами на учебном WB (успешные).
+- Проверено только на Windows (PHP 8.4.5). Linux не проверялось.
+- Устойчивость на сутки и дольше не замерялась.
+
+## Структура
+
+- `app/Services/Stocks`: разбор CSV (`CsvStockReader`) и проход синхронизации (`StockSyncService`).
+- `app/Services/Wb`: клиент WB (`WbClient`), карта баркод → chrtId (`BarcodeMapService`).
+- `app/Console/Commands`: `wb:start`, `wb:sync`, `wb:check`, `wb:find`.
+- `app/Http/Controllers/StatusController.php`, `resources/views/status.blade.php`: страница состояния.
+- `config/wb.php`: все настройки; `database/migrations/2026_12_10_*`: таблицы проходов, замечаний и карты.
+- `AGENTS.md` и `CLAUDE.md` пришли из каркаса Laravel и к сервису отношения не имеют.
+
+## Как работал с ИИ
+
+Задание выполнено с помощью Claude (веб-чат claude.ai: платный тариф для Claude Code был недоступен).
+Выгрузка диалога приложена к сдаче. Код писался в чате, переносился в проект вручную и проверялся
+запуском на учебном WB; ответы WB и вывод тестов приносились обратно в чат.
